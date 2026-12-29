@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import sys
 import tomllib
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from getpass import getpass
 from hashlib import sha256
@@ -45,6 +46,13 @@ async def text_channel(client):
     return channel
 
 
+@asynccontextmanager
+async def _discord_channel(token):
+    async with discord_client() as client:
+        await client.login(token if token is not None else getpass("Токен Discord-бота > ").strip())
+        yield await text_channel(client)
+
+
 def render_output(args, results, names):
     if results.keys() - names.keys():
         raise ValueError("Не удалось получить серверные имена всех игроков из Discord")
@@ -55,20 +63,81 @@ def render_output(args, results, names):
     return 0
 
 
-async def collect(args, number, *, token=None, report=print, inspect_image=None, confirm=None):
-    async with discord_client() as client:
-        await client.login(token if token is not None else getpass("Токен Discord-бота > ").strip())
-        channel = await text_channel(client)
-        opened = closed = None
-        if args.start is not None:
-            war = War(args.shard, number, args.start, args.end)
+async def _download_images(latest, report):
+    ATTACHMENT_CACHE.mkdir(parents=True, exist_ok=True)
+    downloaded = []
+    for index, (player, submission) in enumerate(latest.items(), 1):
+        path = ATTACHMENT_CACHE / str(submission.attachment.id)
+        try:
+            if path.is_file():
+                report(f"Из кэша [{index}/{len(latest)}] · сообщение {submission.message_id}")
+            else:
+                report(f"Скачивание [{index}/{len(latest)}] · сообщение {submission.message_id}")
+                raw = await submission.attachment.read()
+                with TemporaryDirectory(dir=ATTACHMENT_CACHE, prefix=".download-") as directory:
+                    temporary_path = Path(directory) / path.name
+                    temporary_path.write_bytes(raw)
+                    temporary_path.replace(path)
+        except (OSError, discord.HTTPException) as exc:
+            report(f"{submission.message_id} — не удалось скачать снимок. {exc}",
+                   file=sys.stderr)
+            continue
+        downloaded.append((player, submission, path))
+    return downloaded
+
+
+def _analyze_images(downloaded, names, args, report, inspect_image):
+    results = {}
+    submissions = []
+    failed = False
+    for index, (player, submission, path) in enumerate(downloaded, 1):
+        name = names.get(player, "Имя на сервере недоступно")
+        report(f"Анализ [{index}/{len(downloaded)}] {name} ({player}) — "
+               f"сообщение {submission.message_id}, отправитель {submission.identity.sender_id}, "
+               f"файл {submission.attachment.id}")
+        try:
+            raw = path.read_bytes()
+            with Image.open(BytesIO(raw)) as image:
+                if inspect_image is None:
+                    result = recognize_journal(image)
+                else:
+                    result = inspect_image(image, name, submission.message_id)
+        except (OSError, NeedsReview, Image.DecompressionBombError) as exc:
+            report(f"{submission.message_id} — требуется проверка. {exc}", file=sys.stderr)
+            failed = True
+            continue
+        if args.review and inspect_image is None:
+            result = review(result)
+        if inspect_image is None:
+            failed |= show_result(result, False, args.scores)
         else:
-            now = datetime.now(UTC)
-            opened, closed = await latest_statistics_window(channel, now)
-            war = War(args.shard, number, opened.created_at, closed.created_at if closed else now)
-            report(f"Объявление об открытии: {opened.jump_url}")
-            if closed:
-                report(f"Объявление о закрытии: {closed.jump_url}")
+            failed |= result.needs_review
+        results[player] = result
+        if args.sync_sheets:
+            submissions.append(SavedSubmission(
+                player, submission.identity.sender_id, submission.message_id,
+                submission.attachment.id, sha256(raw).hexdigest(), result,
+            ))
+    return results, submissions, failed
+
+
+async def _collection_window(args, number, channel, report):
+    opened = closed = None
+    if args.start is not None:
+        war = War(args.shard, number, args.start, args.end)
+    else:
+        now = datetime.now(UTC)
+        opened, closed = await latest_statistics_window(channel, now)
+        war = War(args.shard, number, opened.created_at, closed.created_at if closed else now)
+        report(f"Объявление об открытии: {opened.jump_url}")
+        if closed:
+            report(f"Объявление о закрытии: {closed.jump_url}")
+    return war, opened, closed
+
+
+async def collect(args, number, *, token=None, report=print, inspect_image=None, confirm=None):
+    async with _discord_channel(token) as channel:
+        war, opened, closed = await _collection_window(args, number, channel, report)
         report(f"Канал {CHANNEL_ID}, Live-{war.shard}, война {number}, "
               f"{war.start} — {war.end}")
         latest, issues = await latest_images(channel, war, opened=opened, closed=closed)
@@ -78,59 +147,12 @@ async def collect(args, number, *, token=None, report=print, inspect_image=None,
             report("Нет доступных снимков. Проверьте период, права и Message Content Intent.")
             return 1
         names = await server_names(channel.guild, latest)
-        failed = bool(issues)
-        results = {}
-        submissions = []
-        ATTACHMENT_CACHE.mkdir(parents=True, exist_ok=True)
-        downloaded = {}
-        for index, (player, submission) in enumerate(latest.items(), 1):
-            path = ATTACHMENT_CACHE / str(submission.attachment.id)
-            try:
-                if path.is_file():
-                    report(f"Из кэша [{index}/{len(latest)}] · сообщение {submission.message_id}")
-                else:
-                    report(f"Скачивание [{index}/{len(latest)}] · сообщение {submission.message_id}")
-                    raw = await submission.attachment.read()
-                    with TemporaryDirectory(dir=ATTACHMENT_CACHE, prefix=".download-") as directory:
-                        temporary_path = Path(directory) / path.name
-                        temporary_path.write_bytes(raw)
-                        temporary_path.replace(path)
-            except (OSError, discord.HTTPException) as exc:
-                report(f"{submission.message_id} — не удалось скачать снимок. {exc}",
-                       file=sys.stderr)
-                failed = True
-                continue
-            downloaded[player] = path
+        downloaded = await _download_images(latest, report)
+        results, submissions, analysis_failed = _analyze_images(
+            downloaded, names, args, report, inspect_image,
+        )
+        failed = bool(issues) or len(downloaded) != len(latest) or analysis_failed
 
-        for index, (player, path) in enumerate(downloaded.items(), 1):
-            submission = latest[player]
-            name = names.get(player, "Имя на сервере недоступно")
-            report(f"Анализ [{index}/{len(downloaded)}] {name} ({player}) — "
-                   f"сообщение {submission.message_id}, отправитель {submission.identity.sender_id}, "
-                   f"файл {submission.attachment.id}")
-            try:
-                raw = path.read_bytes()
-                with Image.open(BytesIO(raw)) as image:
-                    if inspect_image is None:
-                        result = recognize_journal(image)
-                    else:
-                        result = inspect_image(image, name, submission.message_id)
-            except (OSError, NeedsReview, Image.DecompressionBombError) as exc:
-                report(f"{submission.message_id} — требуется проверка. {exc}", file=sys.stderr)
-                failed = True
-                continue
-            if args.review and inspect_image is None:
-                result = review(result)
-            if inspect_image is None:
-                failed |= show_result(result, False, args.scores)
-            else:
-                failed |= result.needs_review
-            results[player] = result
-            if args.sync_sheets:
-                submissions.append(SavedSubmission(
-                    player, submission.identity.sender_id, submission.message_id,
-                    submission.attachment.id, sha256(raw).hexdigest(), result,
-                ))
         if args.sync_sheets:
             if failed:
                 raise ValueError("Исправьте ошибки сбора перед записью в Google Sheets")
@@ -163,9 +185,7 @@ async def from_sheets(args, war_number, *, token=None):
             return sheets.load(args.shard, war_number)
 
     results = await asyncio.to_thread(load)
-    async with discord_client() as client:
-        await client.login(token if token is not None else getpass("Токен Discord-бота > ").strip())
-        channel = await text_channel(client)
+    async with _discord_channel(token) as channel:
         names = await server_names(channel.guild, results)
     return render_output(args, results, names)
 
