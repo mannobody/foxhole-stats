@@ -2,4 +2,12 @@
 name = "foxhole-stats"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["pillow>=12.1.1"]
+dependencies = [
+    "discord-py>=2.7.1",
+    "google-auth>=2.63.7",
+    "google-auth-oauthlib>=1.6.0",
+    "keyring>=25.7.0",
+    "oauthlib>=4.0.1",
+    "pillow>=12.1.1",
+    "requests>=2.34.2",
+]
