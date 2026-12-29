@@ -1,13 +1,8 @@
 """Assign a Discord submission to one player before processing its images."""
 
 from collections.abc import Iterable
-from dataclasses import dataclass
 
-
-@dataclass(frozen=True)
-class SubmissionIdentity:
-    sender_id: int
-    player_id: int
+from .domain.models import SubmissionIdentity
 
 
 def identify_player(sender_id: int, mentioned_player_ids: Iterable[int]) -> SubmissionIdentity:
