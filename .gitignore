@@ -6,8 +6,6 @@ __pycache__/
 secrets/
 data/
 output/
-*.db*
-*.sqlite*
 *.png
 *.jpg
 *.jpeg
