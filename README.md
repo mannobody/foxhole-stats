@@ -145,14 +145,14 @@ The PNG summary shows five top-10 lists.
 | Damage | Damage to enemy players |
 | Logistics | Supplies delivered |
 | Structure and vehicle damage | Combined damage to enemy structures and vehicles |
-| Construction | Friendly building only |
+| Construction | Friendly building + friendly repairs |
 | Healing | Healing provided to allies |
 
 Install DejaVu Sans or Arial for rendering. Liberation Sans Narrow provides a narrower summary font. For rank symbols in nicknames, install DejaVu Sans, Noto Sans Symbols 2, and Noto Sans Math (for ⧋). Font fallback applies only to missing glyphs.
 
 ### Discord awards
 
-**Copy for Discord** (`Копировать для Discord`) copies an announcement with the war number, `@everyone`, and winners in four categories. Check mentions before posting. Batch export writes the same text to `discord.txt`. The file is empty if no scores are positive.
+**Copy for Discord** (`Копировать для Discord`) copies an announcement with the war number, `@everyone`, and winners in four categories. Construction awards use the same combined building and repair score as the PNGs and Google Sheets. Check mentions before posting. Batch export writes the same text to `discord.txt`. The file is empty if no scores are positive.
 
 Discord and Sheets results use player IDs for mentions. Local screenshots use plain names. To mention award roles, create `secrets/awards.toml` and replace the example IDs with role IDs for grades I, II, and III in that order. Without IDs, the announcement uses plain award names.
 

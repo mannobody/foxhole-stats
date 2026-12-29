@@ -51,6 +51,17 @@ class JournalResult:
     def needs_review(self) -> bool:
         return any(field.needs_review for field in self.fields)
 
+    def ranking_scores(self) -> dict[Category, int]:
+        """Include repairs in construction without changing the recorded fields."""
+        scores = {}
+        for field in self.fields:
+            value = field.value
+            if value is None:
+                raise ValueError("Для рейтинга нужны проверенные результаты")
+            scores[field.category] = value
+        scores[Category.BUILDING] += scores[Category.REPAIR]
+        return scores
+
     def correct(self, category: Category, value: int) -> "JournalResult":
         if not isinstance(category, Category) or value is None:
             raise ValueError("Укажите категорию и значение")

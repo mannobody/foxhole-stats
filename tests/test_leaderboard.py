@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw
 from foxhole_stats.collect import parse_args
 from foxhole_stats.domain.categories import Category
 from foxhole_stats.domain.models import FieldResult, JournalResult
-from foxhole_stats.rendering.leaderboard import generate, render
+from foxhole_stats.rendering.leaderboard import build_rankings, generate, render
 
 
 class LeaderboardTests(unittest.TestCase):
@@ -28,6 +28,16 @@ class LeaderboardTests(unittest.TestCase):
             render(42, Category.REPAIR, [])
         self.assertEqual([call.args[2] for call in draw.call_args_list],
                          ["Война №42", "ТОП-10", Category.REPAIR.value])
+
+    def test_construction_ranks_by_building_plus_corrected_repairs(self):
+        journal = JournalResult(tuple(FieldResult(c, 0) for c in Category))
+        results = {
+            1: journal.correct(Category.BUILDING, 100),
+            2: journal.correct(Category.BUILDING, 60).correct(Category.REPAIR, 50),
+        }
+        rankings = build_rankings(results, {1: "Alex", 2: "Sam"})
+        self.assertEqual(rankings[Category.BUILDING], [("Sam", 110), ("Alex", 100)])
+        self.assertEqual(rankings[Category.REPAIR], [("Sam", 50), ("Alex", 0)])
 
     def test_corrected_top_ten(self):
         results = {uid: JournalResult(tuple(FieldResult(c, uid) for c in Category))

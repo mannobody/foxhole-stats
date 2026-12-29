@@ -39,7 +39,8 @@ def render(war_number: int, category: Category, rows: list[tuple[str, int]]) -> 
     names_font = NameFont(body)
     draw.text((48, 54), f"Война №{war_number}", gold, font=label, anchor="lm")
     draw.text((1032, 54), "ТОП-10", muted, font=label, anchor="rm")
-    draw.text((48, 119), category.value, white, font=title, anchor="lm")
+    heading = "Постройка и ремонт" if category == Category.BUILDING else category.value
+    draw.text((48, 119), heading, white, font=title, anchor="lm")
     draw.line((48, 164, 1032, 164), fill="#486069", width=2)
     for rank, (name, value) in enumerate(rows, 1):
         y = 216 + 76 * (rank - 1)
@@ -55,12 +56,13 @@ def render(war_number: int, category: Category, rows: list[tuple[str, int]]) -> 
 
 
 def build_rankings(results: dict[int, JournalResult], names: dict[int, str]):
-    if not results or any(r.needs_review for r in results.values()):
+    if not results:
         raise ValueError("Для рейтинга нужны проверенные результаты")
+    scores = {uid: result.ranking_scores() for uid, result in results.items()}
     rankings = {}
-    for i, category in enumerate(Category):
-        players = sorted(results, key=lambda uid: (-results[uid].fields[i].value, uid))
-        rows = [(names[uid], results[uid].fields[i].value) for uid in players[:10]]
+    for category in Category:
+        players = sorted(results, key=lambda uid: (-scores[uid][category], uid))
+        rows = [(names[uid], scores[uid][category]) for uid in players[:10]]
         rankings[category] = rows
     return rankings
 

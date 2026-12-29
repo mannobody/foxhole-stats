@@ -4,11 +4,11 @@ from ..domain.categories import Category as C
 
 
 METRICS = (
-    ("Урон по пехоте", (C.ENEMY_DAMAGE,)),
-    ("Урон по технике", (C.ENEMY_STRUCTURE_DAMAGE,)),
-    ("Медики", (C.HEALING,)),
-    ("Стройка", (C.BUILDING, C.REPAIR)),
-    ("Логи", (C.SUPPLIES_DELIVERED,)),
+    ("Урон по пехоте", C.ENEMY_DAMAGE),
+    ("Урон по технике", C.ENEMY_STRUCTURE_DAMAGE),
+    ("Медики", C.HEALING),
+    ("Стройка", C.BUILDING),
+    ("Логи", C.SUPPLIES_DELIVERED),
 )
 MARKER = "foxhole_stats_report"
 HEADER_ROW = 31
@@ -18,10 +18,8 @@ WIDTHS = [175, 130, 145, 95, 95, 105, 55] + [155, 95] * 5
 def report_rows(results, names):
     players = []
     for player, result in results.items():
-        values = {field.category: field.value for field in result.fields}
-        players.append([names.get(player) or str(player), *(
-            sum(values[key] for key in keys) for _, keys in METRICS
-        )])
+        scores = result.ranking_scores()
+        players.append([names.get(player) or str(player), *(scores[key] for _, key in METRICS)])
     players.sort(key=lambda row: row[0].casefold())
     rankings = [sorted(players, key=lambda row: -row[col]) for col in range(1, 6)]
     yield ["Игрок", *(label for label, _ in METRICS), "Топ",
